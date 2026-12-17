@@ -1,0 +1,146 @@
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <shellapi.h>
+#include <cstdio>
+#include <cstdlib>
+#include "Frame.h"
+constexpr DWORD roles[]={32512,32513,32514,32515,32516,32631,32642,32643,32644,32645,32646,32648,32649,32650,32651,32671,32672};
+constexpr int N=_countof(roles);
+HCURSOR icons[N][2]{};
+NOTIFYICONDATAW tray{sizeof(tray)};
+bool enabled=true,pressed=false;
+UINT taskbar;
+bool loadIcons(){
+ auto inst=GetModuleHandle(nullptr);
+ auto res=FindResource(inst,MAKEINTRESOURCE(100),RT_RCDATA);
+ if(!res)return false;
+ auto data=(const BYTE*)LockResource(LoadResource(inst,res));
+ int n=32,best=999;
+ size_t offset=0,pos=0;
+ int target=GetSystemMetrics(SM_CXCURSOR);
+ DWORD size=32,len=sizeof(size);
+ if(RegGetValue(HKEY_CURRENT_USER,L"Control Panel\\Cursors",L"CursorBaseSize",RRF_RT_REG_DWORD,nullptr,&size,&len)==0&&size>32&&size<=128)
+ target=MulDiv(size,GetDpiForSystem(),96);
+ int sizes[]={32,40,48,56,64,80,96,128};
+ for(int s:sizes){
+  if(abs(s-target)<best){n=s;offset=pos;best=abs(s-target);}
+  pos+=N*2*(2+4*s*s);
+ }
+ if(!data||pos!=SizeofResource(inst,res))return false;
+ data+=offset;
+ BITMAPINFO bi{};
+ bi.bmiHeader={sizeof(BITMAPINFOHEADER),n,-n,1,32,BI_RGB};
+ BYTE zeros[2048]{};
+ for(auto& row:icons)for(auto& icon:row){
+  void* bits=nullptr;
+  HBITMAP color=CreateDIBSection(nullptr,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
+  HBITMAP mask=CreateBitmap(n,n,1,1,zeros);
+  if(!color||!mask||!bits)return false;
+  memcpy(bits,data+2,n*n*4);
+  ICONINFO ii{FALSE,data[0],data[1],mask,color};
+  icon=(HCURSOR)CreateIconIndirect(&ii);
+  DeleteObject(color);DeleteObject(mask);
+  if(!icon)return false;
+  data+=2+4*n*n;
+ }
+ return true;
+}
+void restore(){SystemParametersInfo(SPI_SETCURSORS,0,nullptr,0);}
+int apply(bool down){
+ pressed=down;int good=0;
+ for(int i=0;i<N;i++){
+  HCURSOR h=(HCURSOR)CopyImage(icons[i][down],IMAGE_CURSOR,0,0,0);
+  if(h&&SetSystemCursor(h,roles[i]))++good;
+ }
+ return good;
+}
+void toggle(bool on){
+ enabled=on;
+ Frame::running=on;
+ Frame::intercept=on&&Frame::enabled;
+ if(on){apply(false);Frame::maintain();SetTimer(tray.hWnd,1,350,nullptr);}
+ else{Frame::reset();KillTimer(tray.hWnd,1);restore();}
+}
+LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+ if(msg==taskbar&&taskbar){
+  Shell_NotifyIcon(NIM_ADD,&tray);
+  Frame::refreshNeeded=true;Frame::nextRefresh=0;
+  if(enabled){Frame::maintain();apply(false);}
+  return 0;
+ }
+ switch(msg){
+ case WM_APP+31:
+  return (Frame::hookOK?1:0)|(Frame::intercept?2:0)|
+    (Frame::acc&&IsWindow(Frame::list)?4:0)|(Frame::held?8:0)|
+    (GetProp(Frame::overlay,L"FrameShown")?16:0);
+ case Frame::Input:{
+  if(enabled){
+   POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+   Frame::input((UINT)wp,pt);
+   if(bool(wp&1)!=pressed)apply(bool(wp&1));
+  }
+  return 0;}
+ case WM_TIMER:{
+  if(!enabled)return 0;
+  if(wp==Frame::Clock)Frame::tick();
+  else Frame::maintain();
+  return 0;}
+ case WM_DISPLAYCHANGE:Frame::refreshNeeded=true;Frame::nextRefresh=0;return 0;
+ case WM_APP+1:
+  if(lp==WM_RBUTTONUP||lp==WM_LBUTTONUP){
+   POINT p;GetCursorPos(&p);
+   HMENU menu=CreatePopupMenu();
+   AppendMenu(menu,MF_STRING,1,enabled?L"Приостановить":L"Включить");
+   AppendMenu(menu,MF_STRING|(Frame::enabled?MF_CHECKED:0),3,L"Рамка на рабочем столе");
+   HMENU levels=CreatePopupMenu();
+   for(DWORD t=0;t<=100;t+=5){
+    wchar_t text[64];
+    swprintf_s(text,L"%lu%%%s",t,t==0?L" — чёрный":t==100?L" — без заливки":L"");
+    AppendMenu(levels,MF_STRING|(Frame::transparency==t?MF_CHECKED:0),100+t,text);
+   }
+   AppendMenu(menu,MF_POPUP,(UINT_PTR)levels,L"Прозрачность заливки");
+   AppendMenu(menu,MF_STRING,2,L"Выход и возврат курсоров Windows");
+   SetForegroundWindow(w);
+   int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);
+   DestroyMenu(menu);
+   if(cmd==1)toggle(!enabled);
+   if(cmd>=100&&cmd<=200)Frame::setTransparency(cmd-100);
+   if(cmd==3){Frame::reset();Frame::enabled=!Frame::enabled;Frame::intercept=enabled&&Frame::enabled;Frame::nextRefresh=0;Frame::maintain();}
+   if(cmd==2)DestroyWindow(w);
+  }return 0;
+ case WM_ENDSESSION:if(wp){Frame::reset();restore();}return 0;
+ case WM_DESTROY:toggle(false);Frame::shutdown();Shell_NotifyIcon(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
+ }
+ return DefWindowProc(w,msg,wp,lp);
+}
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
+ SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+ CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+ if(!Frame::init())return 4;
+ if(!wcsncmp(args,L"/selection-test",15))return Frame::selectionTest()?19:6;
+ if(!wcsncmp(args,L"/frame-test",11)){
+  bool ok=Frame::test();
+  Frame::reset();return ok?17:5;
+ }
+ HANDLE mutex=CreateMutex(nullptr,FALSE,L"Local\\CodexArrowKit1");
+ if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS)return 0;
+ if(!loadIcons())return 2;
+ if(!wcsncmp(args,L"/test",5)){
+  int a=apply(false),b=apply(true);restore();
+  return a*100+b;
+ }
+ WNDCLASS wc{};wc.lpfnWndProc=proc;wc.hInstance=inst;wc.lpszClassName=L"CodexArrowKit";
+ RegisterClass(&wc);taskbar=RegisterWindowMessage(L"TaskbarCreated");
+ HWND w=CreateWindow(wc.lpszClassName,L"Codex Cursor",WS_POPUP,0,0,0,0,nullptr,nullptr,inst,nullptr);
+ if(!w)return 3;
+ tray.hWnd=w;tray.uID=1;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.uCallbackMessage=WM_APP+1;
+ tray.hIcon=LoadIcon(inst,MAKEINTRESOURCE(1));wcscpy_s(tray.szTip,L"Codex Cursor • Нажмите для настройки");
+ Shell_NotifyIcon(NIM_ADD,&tray);
+ Frame::owner=w;
+ toggle(true);
+ Frame::inputThread=CreateThread(nullptr,0,Frame::inputLoop,nullptr,0,&Frame::inputId);
+ MSG m;
+ while(GetMessage(&m,nullptr,0,0)>0){TranslateMessage(&m);DispatchMessage(&m);}
+ return 0;
+}
