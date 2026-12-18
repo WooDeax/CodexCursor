@@ -55,44 +55,68 @@ int apply(bool down){
  }
  return good;
 }
+// Cursor feedback must not wait for folder enumeration or UI Automation calls.
+HANDLE cursorWorker{};
+std::atomic<bool> cursorEnabled{true},reapply{true},stopping{false};
+DWORD WINAPI cursorLoop(void*){
+ bool active=false;
+ while(WaitForSingleObject(Frame::cursorSignal,INFINITE)==WAIT_OBJECT_0){
+  if(stopping)break;
+  if(!cursorEnabled){if(active)restore();active=false;continue;}
+  bool down=Frame::buttonHeld.load();
+  bool force=reapply.exchange(false);
+  if(!active||force||pressed!=down)apply(down);
+  active=true;
+ }
+ restore();
+ return 0;
+}
 void toggle(bool on){
  enabled=on;
  Frame::running=on;
  Frame::intercept=on&&Frame::enabled;
- if(on){apply(false);Frame::maintain();SetTimer(tray.hWnd,1,350,nullptr);}
- else{Frame::reset();KillTimer(tray.hWnd,1);restore();}
+ cursorEnabled=on;reapply=true;SetEvent(Frame::cursorSignal);
+ Frame::heartbeat=GetTickCount64();
+ if(on){SetTimer(tray.hWnd,1,120,nullptr);Frame::maintain();}
+ else{Frame::reset();KillTimer(tray.hWnd,1);}
 }
 LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  if(msg==taskbar&&taskbar){
   Shell_NotifyIcon(NIM_ADD,&tray);
   Frame::refreshNeeded=true;Frame::nextRefresh=0;
-  if(enabled){Frame::maintain();apply(false);}
+  if(enabled){reapply=true;SetEvent(Frame::cursorSignal);Frame::maintain();}
   return 0;
  }
  switch(msg){
+ case WM_CANCELMODE:
+  if(Frame::trayMenu){EndMenu();return 0;}
+  break;
  case WM_APP+31:
   return (Frame::hookOK?1:0)|(Frame::intercept?2:0)|
     (Frame::acc&&IsWindow(Frame::list)?4:0)|(Frame::held?8:0)|
-    (GetProp(Frame::overlay,L"FrameShown")?16:0);
+    (GetProp(Frame::overlay,L"FrameShown")?16:0)|(Frame::rawOK?32:0);
  case Frame::Input:{
   if(enabled){
    POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
    Frame::input((UINT)wp,pt);
-   if(bool(wp&1)!=pressed)apply(bool(wp&1));
   }
   return 0;}
  case WM_TIMER:{
   if(!enabled)return 0;
+  Frame::heartbeat=GetTickCount64();
   if(wp==Frame::Clock)Frame::tick();
-  else Frame::maintain();
+  else {
+   Frame::maintain();
+   if(Frame::enabled&&!Frame::held)Frame::Folder::maintain();
+  }
   return 0;}
  case WM_DISPLAYCHANGE:Frame::refreshNeeded=true;Frame::nextRefresh=0;return 0;
  case WM_APP+1:
-  if(lp==WM_RBUTTONUP||lp==WM_LBUTTONUP){
+  if((lp==WM_RBUTTONUP||lp==WM_LBUTTONUP)&&!Frame::trayMenu.exchange(true)){
    POINT p;GetCursorPos(&p);
    HMENU menu=CreatePopupMenu();
    AppendMenu(menu,MF_STRING,1,enabled?L"Приостановить":L"Включить");
-   AppendMenu(menu,MF_STRING|(Frame::enabled?MF_CHECKED:0),3,L"Рамка на рабочем столе");
+   AppendMenu(menu,MF_STRING|(Frame::enabled?MF_CHECKED:0),3,L"Рамка на рабочем столе и в Проводнике");
    HMENU levels=CreatePopupMenu();
    for(DWORD t=0;t<=100;t+=5){
     wchar_t text[64];
@@ -103,6 +127,8 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
    AppendMenu(menu,MF_STRING,2,L"Выход и возврат курсоров Windows");
    SetForegroundWindow(w);
    int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);
+   PostMessage(w,WM_NULL,0,0);
+   Frame::trayMenu=false;
    DestroyMenu(menu);
    if(cmd==1)toggle(!enabled);
    if(cmd>=100&&cmd<=200)Frame::setTransparency(cmd-100);
@@ -110,7 +136,10 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
    if(cmd==2)DestroyWindow(w);
   }return 0;
  case WM_ENDSESSION:if(wp){Frame::reset();restore();}return 0;
- case WM_DESTROY:toggle(false);Frame::shutdown();Shell_NotifyIcon(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
+ case WM_DESTROY:
+  toggle(false);Frame::shutdown();
+  stopping=true;SetEvent(Frame::cursorSignal);WaitForSingleObject(cursorWorker,1500);
+  Shell_NotifyIcon(NIM_DELETE,&tray);PostQuitMessage(0);return 0;
  }
  return DefWindowProc(w,msg,wp,lp);
 }
@@ -138,8 +167,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
  tray.hIcon=LoadIcon(inst,MAKEINTRESOURCE(1));wcscpy_s(tray.szTip,L"Codex Cursor • Нажмите для настройки");
  Shell_NotifyIcon(NIM_ADD,&tray);
  Frame::owner=w;
- toggle(true);
+ Frame::cursorSignal=CreateEvent(nullptr,FALSE,FALSE,nullptr);
+ if(!Frame::cursorSignal)return 6;
+ cursorWorker=CreateThread(nullptr,0,cursorLoop,nullptr,0,nullptr);
+ if(!cursorWorker)return 7;
  Frame::inputThread=CreateThread(nullptr,0,Frame::inputLoop,nullptr,0,&Frame::inputId);
+ toggle(true);
  MSG m;
  while(GetMessage(&m,nullptr,0,0)>0){TranslateMessage(&m);DispatchMessage(&m);}
  return 0;

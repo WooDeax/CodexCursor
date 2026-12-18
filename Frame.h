@@ -8,6 +8,8 @@
 #include <memory>
 #include <windowsx.h>
 #include <algorithm>
+#include <uiautomation.h>
+#include <wrl/client.h>
 namespace Frame {
 constexpr UINT Input=WM_APP+10;
 constexpr UINT_PTR Clock=10;
@@ -19,6 +21,9 @@ bool processing=false,refreshNeeded=true,testing=false;
 int opacity=0;
 POINT start{},last{};
 std::atomic<bool> intercept{false},hookOK{false};
+std::atomic<bool> buttonHeld{false};
+std::atomic<ULONGLONG> heartbeat{0};
+HANDLE cursorSignal{};
 struct Map {
  HWND window{};
  std::vector<RECT> rects;
@@ -121,27 +126,107 @@ void maintain(){
  nextRefresh=GetTickCount64()+(ready?2000:300);
  processing=false;
 }
+// Only cancel a menu on a confirmed blank-area press, never on a menu entry.
+std::atomic<bool> trayMenu{false};
+bool menuOrCapture(const GUITHREADINFO& g){
+ return g.hwndMenuOwner||g.hwndCapture||
+        (g.flags&(GUI_INMENUMODE|GUI_POPUPMENUMODE|GUI_SYSTEMMENUMODE|GUI_INMOVESIZE));
+}
+bool passToWindows(HWND listWindow,bool dismiss=false){
+ auto check=[&](const GUITHREADINFO& info){
+  if(dismiss&&info.hwndMenuOwner&&!(info.flags&GUI_INMOVESIZE))
+   return !PostMessage(info.hwndMenuOwner,WM_CANCELMODE,0,0);
+  return true;
+ };
+ if(trayMenu.load())return !dismiss||!PostMessage(owner,WM_CANCELMODE,0,0);
+ GUITHREADINFO g{sizeof(g)};
+ if(GetGUIThreadInfo(0,&g)&&menuOrCapture(g))return check(g);
+ // Explorer may own the menu while the active thread is switching.
+ DWORD tid=GetWindowThreadProcessId(listWindow,nullptr);
+ if(tid&&GetGUIThreadInfo(tid,&g)&&menuOrCapture(g))return check(g);
+ return false;
+}
 bool blank(POINT p){
  auto map=std::atomic_load(&hitMap);
  if(!map||WindowFromPoint(p)!=map->window)return false;
  for(const auto& rect:map->rects)if(PtInRect(&rect,p))return false;
  return true;
 }
+#include "ExplorerFrame.h"
+constexpr UINT RightButton=16,AnyButtonDown=32;
+bool handlesButton(WPARAM event){
+ return event==WM_LBUTTONDOWN||event==WM_LBUTTONUP||
+        event==WM_RBUTTONDOWN||event==WM_RBUTTONUP;
+}
+bool readyForGesture(ULONGLONG now){
+ return intercept&&now-heartbeat.load()<1200;
+}
+struct Buttons{
+ unsigned pressed=0,owned=0;
+ UINT update(WPARAM event){
+  const bool right=event==WM_RBUTTONDOWN||event==WM_RBUTTONUP;
+  const bool down=event==WM_LBUTTONDOWN||event==WM_RBUTTONDOWN;
+  const unsigned bit=right?2u:1u;
+  if(down)pressed|=bit;else pressed&=~bit;
+  return (down?1u:0u)|(right?RightButton:0u)|(pressed?AnyButtonDown:0u);
+ }
+ bool capture(UINT flags,bool onBackground){
+  const unsigned bit=(flags&RightButton)?2u:1u;
+  const bool down=(flags&1)!=0;
+  if(down&&!owned&&pressed==bit&&onBackground)owned=bit;
+  const bool consume=owned==bit;
+  if(consume&&!down)owned=0;
+  return consume;
+ }
+};
+// Both sources run on the input thread. Apply each button's state once.
+// Raw input provides visual feedback only: never select or consume a click here.
+unsigned feedbackMask=0;
+void feedback(unsigned flag,bool down){
+ if(down)feedbackMask|=flag;else feedbackMask&=~flag;
+ bool active=feedbackMask!=0;
+ if(buttonHeld.exchange(active)!=active&&cursorSignal)SetEvent(cursorSignal);
+}
+void rawButtons(USHORT flags){
+ if(flags&RI_MOUSE_LEFT_BUTTON_DOWN)feedback(1,true);
+ if(flags&RI_MOUSE_RIGHT_BUTTON_DOWN)feedback(2,true);
+ if(flags&RI_MOUSE_LEFT_BUTTON_UP)feedback(1,false);
+ if(flags&RI_MOUSE_RIGHT_BUTTON_UP)feedback(2,false);
+}
+LRESULT CALLBACK mouseSink(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+ if(msg==WM_INPUT){
+  RAWINPUT data{};
+  UINT bytes=sizeof(data);
+  if(GetRawInputData((HRAWINPUT)lp,RID_INPUT,&data,&bytes,sizeof(RAWINPUTHEADER))!=UINT(-1)
+     &&data.header.dwType==RIM_TYPEMOUSE)
+   rawButtons(data.data.mouse.usButtonFlags);
+ }
+ return DefWindowProc(w,msg,wp,lp);
+}
+std::atomic<bool> rawOK{false};
 // Dedicated input thread. No accessibility calls, rendering, or disk access here.
 LRESULT CALLBACK mouse(int code,WPARAM event,LPARAM data){
- static bool owned=false;
- if(code==HC_ACTION&&(event==WM_LBUTTONDOWN||event==WM_LBUTTONUP)){
+ static Buttons buttons;
+ if(code==HC_ACTION&&handlesButton(event)){
   const auto point=reinterpret_cast<MSLLHOOKSTRUCT*>(data)->pt;
-  const bool down=event==WM_LBUTTONDOWN;
-  if(down)owned=intercept&&blank(point);
-  bool consume=owned;
-  UINT flags=(down?1:0)|(consume?2:0);
+  UINT flags=buttons.update(event);
+  const bool down=(flags&1)!=0;
+  feedback((flags&RightButton)?2:1,down);
+  bool candidate=false;
+  if(down&&!buttons.owned&&readyForGesture(GetTickCount64())){
+   bool folder=Folder::blankAt(point);
+   if(folder)flags|=Folder::Flag;
+   if(folder||blank(point))candidate=!passToWindows(WindowFromPoint(point),true);
+  }
+  bool consume=buttons.capture(flags,candidate);
+  if(consume)flags|=2;
   if(down&&consume){
    if(GetAsyncKeyState(VK_CONTROL)&0x8000)flags|=4;
    if(GetAsyncKeyState(VK_SHIFT)&0x8000)flags|=8;
   }
-  if(!PostMessage(owner,Input,flags,MAKELPARAM(point.x,point.y)))owned=consume=false;
-  if(!down)owned=false;
+  if(consume&&!PostMessage(owner,Input,flags,MAKELPARAM(point.x,point.y))){
+   buttons.owned=0;consume=false;
+  }
   if(consume)return 1;
  }
  return CallNextHookEx(nullptr,code,event,data);
@@ -149,11 +234,17 @@ LRESULT CALLBACK mouse(int code,WPARAM event,LPARAM data){
 DWORD WINAPI inputLoop(void*){
  MSG msg;
  PeekMessage(&msg,nullptr,0,0,PM_NOREMOVE);
+ WNDCLASS wc{};wc.lpfnWndProc=mouseSink;wc.hInstance=GetModuleHandle(nullptr);
+ wc.lpszClassName=L"CodexCursorMouseSink";RegisterClass(&wc);
+ HWND sink=CreateWindow(wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
+ RAWINPUTDEVICE device{1,2,RIDEV_INPUTSINK,sink};
+ rawOK=sink&&RegisterRawInputDevices(&device,1,sizeof(device));
  HHOOK hook=SetWindowsHookEx(WH_MOUSE_LL,mouse,GetModuleHandle(nullptr),0);
  hookOK=hook!=nullptr;
- if(!hook)return 1;
+ if(!hook&&!rawOK)return 1;
  while(GetMessage(&msg,nullptr,0,0)>0)DispatchMessage(&msg);
- UnhookWindowsHookEx(hook);
+ if(hook)UnhookWindowsHookEx(hook);
+ if(sink)DestroyWindow(sink);
  return 0;
 }
 void snapshot(){
@@ -185,6 +276,7 @@ bool selection(POINT p,bool undo=false){
  return ok;
 }
 void reset(){
+ Folder::active=false;
  desktop=nullptr;held=drag=false;opacity=0;
  if(owner)KillTimer(owner,Clock);
  if(overlay)ShowWindow(overlay,SW_HIDE);
@@ -217,7 +309,7 @@ struct Surface {
 } surface;
 bool pixelsOK=false;
 HWND behindApps(){
- HWND root=GetAncestor(list,GA_ROOT);
+ HWND root=GetAncestor(Folder::active?Folder::pane:list,GA_ROOT);
  HWND prev=root?GetWindow(root,GW_HWNDPREV):nullptr;
  if(prev==overlay)prev=GetWindow(prev,GW_HWNDPREV);
  if(!prev||(GetWindowLongPtr(prev,GWL_EXSTYLE)&WS_EX_TOPMOST))return HWND_TOP;
@@ -261,6 +353,13 @@ bool draw(POINT a,POINT b,int alpha){
 }
 void begin(POINT p,UINT flags){
  reset();
+ if(flags&Folder::Flag){
+  ctrl=flags&4;shift=flags&8;
+  if(!Folder::begin(p,ctrl||shift))return;
+  held=true;desktop=Folder::pane;start=last=p;
+  if(owner)SetTimer(owner,Clock,15,nullptr);
+  return;
+ }
  if(!list||!IsWindow(list))return;
  held=true;desktop=list;start=last=p;ctrl=flags&4;shift=flags&8;
  if(owner)SetTimer(owner,Clock,15,nullptr);
@@ -270,11 +369,16 @@ void begin(POINT p,UINT flags){
 }
 void step(POINT p,bool end=false){
  if(!held)return;
- if(!IsWindow(list)){reset();refreshNeeded=true;return;}
+ if(!IsWindowVisible(desktop)){reset();refreshNeeded=true;return;}
+ if(Folder::active){
+  auto r=Folder::bounds;
+  p.x=max(r.left+1,min(r.right-2,p.x));p.y=max(r.top+1,min(r.bottom-2,p.y));
+ }
  if(!drag&&abs(p.x-start.x)<GetSystemMetrics(SM_CXDRAG)&&abs(p.y-start.y)<GetSystemMetrics(SM_CYDRAG))return;
  if(!end&&drag&&last.x==p.x&&last.y==p.y&&opacity==255)return;
  drag=true;last=p;opacity=min(255,opacity+120);
  draw(start,p,opacity);
+ if(Folder::active){Folder::select(start,p,false);return;}
  if(!testing&&!selection(p)&&end){
   // Recover a disconnected accessibility object without losing the rectangle.
   IAccessible* replacement=nullptr;
@@ -284,18 +388,46 @@ void step(POINT p,bool end=false){
   }
  }
 }
+bool contextClick(UINT flags){
+ return held&&(flags&RightButton)&&!(flags&1);
+}
+LPARAM menuPosition(POINT point,bool afterDrag){
+ // Anchor the shell menu to the icon, even when release was in empty space.
+ if(afterDrag&&acc&&selected.size()==boxes.size()){
+  int best=-1;
+  long long distance=LLONG_MAX;
+  for(int i=0;i<(int)selected.size();i++)if(selected[i]){
+   const auto& r=boxes[i];
+   long long dx=(r.left+r.right)/2-point.x,dy=(r.top+r.bottom)/2-point.y;
+   if(dx*dx+dy*dy<distance){best=i;distance=dx*dx+dy*dy;}
+  }
+  if(best>=0){
+   const auto& r=boxes[best];
+   point={(r.left+r.right)/2,r.top+max(1L,(r.bottom-r.top)/3)};
+  }
+ }
+ return MAKELPARAM(point.x,point.y);
+}
 void input(UINT flags,POINT point){
  if(!(flags&2)||!running||!enabled)return;
  if(flags&1)begin(point,flags);
  else if(held){
   step(point,true);
+  const bool menu=contextClick(flags)&&!testing;
+  HWND target=desktop;
+  const bool afterDrag=drag;
+  bool folder=Folder::active;
   reset();
+  if(menu&&IsWindow(target))
+   PostMessage(target,WM_CONTEXTMENU,(WPARAM)target,folder?Folder::menu(point,afterDrag):menuPosition(point,afterDrag));
  }
 }
 void tick(){
  if(!held)return;
  if(GetAsyncKeyState(VK_ESCAPE)&0x8000){
-  selection(start,true);reset();return;
+  if(Folder::active)Folder::select(start,start,true);
+  else selection(start,true);
+  reset();return;
  }
  POINT p;
  if(GetCursorPos(&p))step(p);
@@ -311,6 +443,41 @@ void shutdown(){
 }
 bool selectionTest(){
  testing=true;
+ rawButtons(RI_MOUSE_LEFT_BUTTON_DOWN);
+ if(!buttonHeld)return false;
+ feedback(1,true);
+ rawButtons(RI_MOUSE_RIGHT_BUTTON_DOWN|RI_MOUSE_LEFT_BUTTON_UP);
+ if(!buttonHeld)return false;
+ rawButtons(RI_MOUSE_RIGHT_BUTTON_UP);
+ if(buttonHeld)return false;
+ rawButtons(RI_MOUSE_MIDDLE_BUTTON_DOWN|RI_MOUSE_WHEEL);
+ if(buttonHeld)return false;
+ GUITHREADINFO g{sizeof(g)};
+ if(menuOrCapture(g))return false;
+ g.flags=GUI_POPUPMENUMODE;
+ if(!menuOrCapture(g))return false;
+ g.flags=0;g.hwndCapture=overlay;
+ if(!menuOrCapture(g))return false;
+ trayMenu=true;
+ bool pass=passToWindows(overlay);
+ trayMenu=false;
+ if(!pass)return false;
+ Buttons buttons;
+ if(handlesButton(WM_MBUTTONDOWN)||handlesButton(WM_MBUTTONUP)||
+    handlesButton(WM_MOUSEWHEEL)||handlesButton(WM_MOUSEHWHEEL)||
+    !handlesButton(WM_LBUTTONDOWN)||!handlesButton(WM_RBUTTONDOWN))return false;
+ if(buttons.update(WM_RBUTTONDOWN)!=(RightButton|AnyButtonDown|1) ||
+    buttons.update(WM_RBUTTONUP)!=RightButton ||
+    buttons.update(WM_LBUTTONDOWN)!=(AnyButtonDown|1) ||
+    buttons.update(WM_RBUTTONDOWN)!=(RightButton|AnyButtonDown|1) ||
+    buttons.update(WM_LBUTTONUP)!=AnyButtonDown ||
+    buttons.update(WM_RBUTTONUP)!=RightButton)return false;
+ if(buttons.capture(buttons.update(WM_RBUTTONDOWN),false) ||
+    buttons.capture(buttons.update(WM_RBUTTONUP),false) ||
+    !buttons.capture(buttons.update(WM_RBUTTONDOWN),true) ||
+    buttons.capture(buttons.update(WM_LBUTTONDOWN),true) ||
+    buttons.capture(buttons.update(WM_LBUTTONUP),false) ||
+    !buttons.capture(buttons.update(WM_RBUTTONUP),false))return false;
  HWND parent=CreateWindow(L"STATIC",L"",WS_POPUP,0,0,400,300,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
  HWND lv=CreateWindow(WC_LISTVIEW,L"",WS_CHILD|WS_VISIBLE|LVS_ICON,0,0,400,300,parent,nullptr,GetModuleHandle(nullptr),nullptr);
  if(!lv)return false;
@@ -324,6 +491,19 @@ bool selectionTest(){
   selection(all);snapshot();ctrl=true;
   ok=selection(all)&&ListView_GetSelectedCount(lv)==0&&selection(start,true)&&ListView_GetSelectedCount(lv)==2;
   ctrl=false;shift=true;ok=ok&&selection(start)&&ListView_GetSelectedCount(lv)==2;
+  auto pos=menuPosition(all,true);
+  POINT hit{GET_X_LPARAM(pos),GET_Y_LPARAM(pos)};
+  ok=ok&&(PtInRect(&boxes[0],hit)||PtInRect(&boxes[1],hit))&&
+     ListView_GetSelectedCount(lv)==2&&menuPosition(all,false)==MAKELPARAM(all.x,all.y);
+  shift=false;
+  for(int k=0;k<2;k++){
+   selected[0]=k==0;selected[1]=k==1;
+   pos=menuPosition(all,true);
+   hit={GET_X_LPARAM(pos),GET_Y_LPARAM(pos)};
+   ok=ok&&PtInRect(&boxes[k],hit);
+  }
+  selected.assign(2,false);
+  ok=ok&&menuPosition(all,true)==MAKELPARAM(all.x,all.y);
  }
  clearCache();DestroyWindow(parent);return ok;
 }
@@ -336,8 +516,13 @@ bool test(){
  if(!probe)return false;
  ShowWindow(probe,SW_SHOWNOACTIVATE);
  bool ok=true;
- for(int i=0;i<3;i++){
-  input(3,a);
+ input(3|RightButton,a);
+ step({121,121});
+ ok=ok&&contextClick(2|RightButton)&&!IsWindowVisible(overlay);
+ input(2|RightButton,a);
+ for(int i=0;i<6;i++){
+  UINT side=i%2?RightButton:0;
+  input(3|side,a);
   step({121,121});
   ok=ok&&!IsWindowVisible(overlay);
   step(b);step(b);step(b);
@@ -350,7 +535,8 @@ bool test(){
   for(HWND h=GetWindow(overlay,GW_HWNDNEXT);h;h=GetWindow(h,GW_HWNDNEXT))
    if(h==GetAncestor(list,GA_ROOT)){aboveDesktop=true;break;}
   ok=ok&&belowProbe&&aboveDesktop;
-  input(2,b);
+  ok=ok&&contextClick(2|side)==(side==RightButton);
+  input(2|side,b);
   ok=ok&&!IsWindowVisible(overlay);
  }
  DestroyWindow(probe);
