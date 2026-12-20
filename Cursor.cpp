@@ -47,26 +47,59 @@ bool loadIcons(){
  return true;
 }
 void restore(){SystemParametersInfo(SPI_SETCURSORS,0,nullptr,0);}
+bool assignRole(int role,int image,bool down){
+ auto h=(HCURSOR)CopyImage(icons[image][down],IMAGE_CURSOR,0,0,0);
+ return h&&SetSystemCursor(h,roles[role]);
+}
 int apply(bool down){
  pressed=down;int good=0;
  for(int i=0;i<N;i++){
-  HCURSOR h=(HCURSOR)CopyImage(icons[i][down],IMAGE_CURSOR,0,0,0);
-  if(h&&SetSystemCursor(h,roles[i]))++good;
+  if(assignRole(i,i,down))++good;
  }
  return good;
 }
 // Cursor feedback must not wait for folder enumeration or UI Automation calls.
 HANDLE cursorWorker{};
 std::atomic<bool> cursorEnabled{true},reapply{true},stopping{false};
+struct TextGuard {
+ HWND window{};
+ ULONGLONG lastText{};
+ bool update(int role,HWND target,ULONGLONG now,bool moving){
+  if(!target||target!=window||now-lastText>=80)window=nullptr;
+  if(role==1&&target&&(moving||window)){
+   window=target;lastText=now;
+  }else if(role!=0)window=nullptr;
+  return window!=nullptr;
+ }
+};
 DWORD WINAPI cursorLoop(void*){
- bool active=false;
- while(WaitForSingleObject(Frame::cursorSignal,INFINITE)==WAIT_OBJECT_0){
+ bool active=false,masked=false;
+ TextGuard guard;
+ ULONGLONG until=0;
+ DWORD delay=INFINITE;
+ while(WaitForSingleObject(Frame::cursorSignal,delay)!=WAIT_FAILED){
   if(stopping)break;
-  if(!cursorEnabled){if(active)restore();active=false;continue;}
+  delay=INFINITE;
+  if(!cursorEnabled){if(active)restore();active=masked=false;guard={};Frame::watchingMotion=true;Frame::motionPending=false;continue;}
   bool down=Frame::buttonHeld.load();
   bool force=reapply.exchange(false);
-  if(!active||force||pressed!=down)apply(down);
+  if(!active||force||pressed!=down){apply(down);masked=false;guard={};}
   active=true;
+  auto now=GetTickCount64();
+  Frame::watchingMotion=true;
+  if(Frame::motionPending.exchange(false))until=now+120;
+  bool moving=now<until;
+  bool want=false;
+  if(moving&&!down){
+   CURSORINFO ci{sizeof(ci)};
+   int role=-1;
+   if(GetCursorInfo(&ci)&&ci.flags==CURSOR_SHOWING)
+    role=ci.hCursor==LoadCursor(nullptr,IDC_IBEAM)?1:ci.hCursor==LoadCursor(nullptr,IDC_ARROW)?0:-1;
+   want=guard.update(role,role==1||guard.window?WindowFromPoint(ci.ptScreenPos):nullptr,now,moving);
+  }else guard={};
+  if(want!=masked&&assignRole(0,want?1:0,down))masked=want;
+  if(moving||masked)delay=12;
+  else {Frame::watchingMotion=false;if(Frame::motionPending)delay=0;}
  }
  restore();
  return 0;

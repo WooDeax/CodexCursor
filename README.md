@@ -1,112 +1,29 @@
-![Codex Cursor — курсоры и рамка выделения для Windows x64](docs/cover.svg)
+# Codex Cursor
 
-<p align="center">
-  <a href="https://github.com/WooDeax/CodexCursor/releases/latest/download/CodexCursor.exe"><strong>Скачать для Windows x64</strong></a>
-  &nbsp; · &nbsp;
-  <a href="https://github.com/WooDeax/CodexCursor/releases/latest">Релиз и контрольные суммы</a>
-  &nbsp; · &nbsp;
-  <a href="#запуск">Инструкция</a>
-  &nbsp; · &nbsp;
-  <a href="https://github.com/WooDeax/CodexCursor/issues">Сообщить об ошибке</a>
-</p>
+[Download for Windows x64](https://github.com/WooDeax/CodexCursor/releases/latest/download/CodexCursor.exe) · [Русский](README.ru.md)
 
-**Codex Cursor** меняет системные указатели Windows и рамку выделения на рабочем столе и в Проводнике. Чёрная стрелка с белым контуром заметна и на светлой странице, и на тёмных обоях. При нажатии левой или правой кнопки мыши она уменьшается, поэтому на записи экрана видно, когда вы нажали и когда отпустили кнопку.
+Codex Cursor gives Windows 17 black pointers with white outlines. Hold the left or right mouse button and the pointer shrinks. Release it and it returns to full size.
 
-## Как это выглядит
+On the desktop and in File Explorer, you can also use a rounded selection box with a white border and adjustable black fill.
 
-![При нажатии курсор уменьшается, рамка охватывает шесть папок. После отпускания кнопки курсор возвращается к обычному размеру, а папки остаются выделенными.](docs/demo.gif)
+![The pointer shrinks on click and a selection box surrounds six folders](docs/demo.gif)
 
-*В анимации слева показан увеличенный курсор, справа — пример выделения папок на рабочем столе. Прозрачность заливки — 70%.*
+## Getting started
 
-### Набор курсоров
+1. Download **CodexCursor.exe** and double-click it. No installation is needed.
+2. Click the arrow icon near the clock. If you don’t see it, open the hidden icons menu. The app runs in the system tray and has no main window.
 
-Слева в каждой паре показано обычное состояние, справа — нажатие. Это изображения из комплекта приложения. Среди них есть указатели для текста, ссылок, перемещения, ожидания и изменения размера окна.
+The tray menu is in Russian.
 
-![Обычные и нажатые состояния курсоров](Glyphs.png)
-
-У рамки выделения скруглённые углы и белая обводка. На обложке показан пример с прозрачностью 70%. На светлых обоях попробуйте 50–60%, а если хотите видеть только контур, поставьте 100%.
-
-## Запуск
-
-1. Скачайте [CodexCursor.exe](https://github.com/WooDeax/CodexCursor/releases/latest/download/CodexCursor.exe). Для запуска достаточно одного файла. Скачивать архив исходников или устанавливать Python не нужно.
-2. Сохраните файл в постоянной папке и дважды щёлкните по нему. Курсор изменится сразу. Отдельное окно не открывается.
-3. Нажмите на значок стрелки в области уведомлений рядом с часами. Если значка нет, раскройте скрытые значки кнопкой **∧**.
-
-Приложение запускается без установщика. Файл релиза не подписан цифровой подписью.
-
-| Пункт меню | Действие |
+| Menu item | What it does |
 | --- | --- |
-| Рамка на рабочем столе и в Проводнике | Включает или отключает выделение с белой обводкой и скруглёнными углами |
-| Прозрачность заливки | Меняет прозрачность чёрного фона от 0 до 100% с шагом 5%. При 100% остаётся только обводка |
-| Приостановить | Временно возвращает системные указатели и выделение |
-| Выход и возврат курсоров Windows | Восстанавливает указатели текущей схемы и завершает программу |
+| Приостановить | Pause the app. Choose **Включить** to resume. |
+| Рамка на рабочем столе и в Проводнике | Toggle the custom selection box. Turn it off to keep just the pointers. |
+| Прозрачность заливки | Set the fill transparency from 0% (solid black) to 100% (outline only). |
+| Выход и возврат курсоров Windows | Quit and restore your Windows pointers. |
 
-Чтобы включить автозапуск, нажмите **Win + R**, введите `shell:startup` и поместите в открывшуюся папку ярлык на EXE. Чтобы отключить автозапуск, удалите этот ярлык.
+Apps that draw their own pointers may look unchanged.
 
-## Выделение значков и файлов
+## Build from source
 
-Начните перетаскивание на пустом участке рабочего стола или области файлов Проводника. В Проводнике рамка работает с видимыми элементами обычных папок. Если Windows не предоставляет доступ к списку, используется штатное выделение.
-
-| Действие | Результат |
-| --- | --- |
-| ЛКМ и движение мыши | Выделить элементы под рамкой |
-| ПКМ и движение мыши | Выделить элементы и открыть их контекстное меню при отпускании кнопки |
-| Shift / Ctrl | Добавить к выделению / переключить состояние элементов |
-| Esc | Отменить жест |
-
-## Совместимость
-
-Codex Cursor меняет системные указатели Windows. Игры и приложения со своими курсорами могут использовать собственное оформление.
-
-Если указатель уменьшается на рабочем столе, но сохраняет размер в отдельном окне, проверьте, запущено ли это приложение от имени администратора. Разные уровни прав могут мешать Codex Cursor получать события мыши.
-
-## Характеристики
-
-| Параметр | Значение |
-| --- | --- |
-| Платформа | Windows x64 |
-| Размер приложения | 5,91 МиБ |
-| Оперативная память | Около 9 МиБ в простое на тестовом ПК |
-| Набор курсоров | 17 пар, 8 размеров от 32 до 128 пикселей |
-
-Программа хранит настройку прозрачности в `HKEY_CURRENT_USER\Software\CodexCursor\FrameTransparency`. Координаты мыши и имена файлов на диск не записываются.
-
-## Откуда взялась идея
-
-Вдохновением послужил указатель, который появляется, когда Codex управляет компьютером. Сначала задача была простой — сделать такую стрелку для повседневной работы в Windows. Затем появились отклик на нажатие, остальные системные указатели и рамка выделения в том же стиле.
-
-<details>
-<summary><strong>Как проверить загрузку и удалить приложение</strong></summary>
-
-Откройте PowerShell в папке с EXE и выполните
-
-```powershell
-Get-FileHash .\CodexCursor.exe -Algorithm SHA256
-```
-
-Сравните полученное значение со строкой для EXE в файле [SHA256SUMS.txt](https://github.com/WooDeax/CodexCursor/releases/latest/download/SHA256SUMS.txt) из того же релиза.
-
-Чтобы удалить приложение, выберите **«Выход и возврат курсоров Windows»**, удалите созданный вами ярлык автозапуска и сам EXE. Значение прозрачности останется в профиле Windows.
-
-</details>
-
-## Сборка из исходников
-
-Понадобятся Visual Studio 2022 или Build Tools с компонентами C++ для настольных приложений и Windows SDK. В **x64 Native Tools Command Prompt for VS 2022** перейдите в каталог проекта и выполните
-
-```bat
-build.cmd
-```
-
-Результат сборки находится в `build\CodexCursor.exe`. Графические ресурсы включены в репозиторий. Для изменения рисунков установите Python 3 и Pillow, выполните `python generate.py` из корня проекта и повторите сборку.
-
-| Файл | Назначение |
-| --- | --- |
-| `Cursor.cpp` | Системные курсоры, обработка сообщений и меню в трее |
-| `Frame.h` | Выделение значков и отрисовка рамки |
-| `ExplorerFrame.h` | Поддержка области файлов Проводника |
-| `PointerTest.cpp`, `MenuTest.cpp`, `DelayTest.cpp` | Проверки размеров курсоров, меню и задержек |
-| `Cursor.rc`, `Glyphs.dat`, `Glyphs.ico` | Ресурсы, встроенные в исполняемый файл |
-| `generate.py` | Генерация курсоров, иконки и изображения для README |
-
-Независимый проект, вдохновлённый оформлением указателя Codex. Не является официальным продуктом OpenAI.
+Install the Visual Studio C++ build tools and Windows SDK. Open the **x64 Native Tools Command Prompt** in the project folder and run `build.cmd`. The output is `build/CodexCursor.exe`.

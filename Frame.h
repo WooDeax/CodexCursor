@@ -24,6 +24,8 @@ std::atomic<bool> intercept{false},hookOK{false};
 std::atomic<bool> buttonHeld{false};
 std::atomic<ULONGLONG> heartbeat{0};
 HANDLE cursorSignal{};
+std::atomic<bool> motionPending{false};
+std::atomic<bool> watchingMotion{false};
 struct Map {
  HWND window{};
  std::vector<RECT> rects;
@@ -112,9 +114,12 @@ bool cache(HWND w){
  }
  return true;
 }
+std::atomic<unsigned> moves{0},mappedMoves{0};
 void maintain(){
  if(!running||!enabled||held||processing)return;
  const auto now=GetTickCount64();
+ const unsigned revision=moves.load();
+ if(revision!=mappedMoves&&!refreshNeeded){refreshNeeded=true;nextRefresh=now+80;}
  if(now<nextRefresh)return;
  if(!IsWindow(list)){clearCache();refreshNeeded=true;}
  if(!refreshNeeded&&countItems(list)==(long)boxes.size()){
@@ -123,6 +128,7 @@ void maintain(){
  processing=true;
  HWND w=list?list:findList();
  bool ready=cache(w);
+ if(ready)mappedMoves=revision;
  nextRefresh=GetTickCount64()+(ready?2000:300);
  processing=false;
 }
@@ -147,6 +153,7 @@ bool passToWindows(HWND listWindow,bool dismiss=false){
  return false;
 }
 bool blank(POINT p){
+ if(moves!=mappedMoves.load())return false;
  auto map=std::atomic_load(&hitMap);
  if(!map||WindowFromPoint(p)!=map->window)return false;
  for(const auto& rect:map->rects)if(PtInRect(&rect,p))return false;
@@ -207,6 +214,8 @@ std::atomic<bool> rawOK{false};
 // Dedicated input thread. No accessibility calls, rendering, or disk access here.
 LRESULT CALLBACK mouse(int code,WPARAM event,LPARAM data){
  static Buttons buttons;
+ if(code==HC_ACTION&&event==WM_MOUSEMOVE&&cursorSignal&&!motionPending.exchange(true)&&!watchingMotion)
+  SetEvent(cursorSignal);
  if(code==HC_ACTION&&handlesButton(event)){
   const auto point=reinterpret_cast<MSLLHOOKSTRUCT*>(data)->pt;
   UINT flags=buttons.update(event);
@@ -219,6 +228,17 @@ LRESULT CALLBACK mouse(int code,WPARAM event,LPARAM data){
    if(folder||blank(point))candidate=!passToWindows(WindowFromPoint(point),true);
   }
   bool consume=buttons.capture(flags,candidate);
+  static POINT origin[2]{};
+  static bool native[2]{};
+  int index=(flags&RightButton)?1:0;
+  if(down){
+   auto current=std::atomic_load(&hitMap);
+   native[index]=!consume&&current&&WindowFromPoint(point)==current->window;
+   origin[index]=point;
+  }else if(native[index]){
+   native[index]=false;
+   if(abs(point.x-origin[index].x)>=3||abs(point.y-origin[index].y)>=3)++moves;
+  }
   if(consume)flags|=2;
   if(down&&consume){
    if(GetAsyncKeyState(VK_CONTROL)&0x8000)flags|=4;
@@ -504,6 +524,13 @@ bool selectionTest(){
   }
   selected.assign(2,false);
   ok=ok&&menuPosition(all,true)==MAKELPARAM(all.x,all.y);
+ }
+ if(ok){
+  auto before=boxes[0];
+  ListView_SetItemPosition(lv,0,220,140);
+  ++moves;refreshNeeded=false;running=true;
+  maintain();nextRefresh=0;maintain();
+  ok=mappedMoves.load()==moves.load()&&boxes.size()==2&&boxes[0].left!=before.left;
  }
  clearCache();DestroyWindow(parent);return ok;
 }
