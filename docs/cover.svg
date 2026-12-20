@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="390" viewBox="0 0 1200 390" role="img" aria-labelledby="title desc">
   <title id="title">Codex Cursor</title>
-  <desc id="desc">Чёрный указатель с белым контуром и полупрозрачная рамка выделения на фоне гор.</desc>
+  <desc id="desc">A black pointer with a white outline and a translucent selection box over a mountain landscape.</desc>
   <defs>
     <linearGradient id="sky" x1="0" x2="1" y1="0" y2="0.45">
       <stop stop-color="#08101d"/><stop offset=".54" stop-color="#213553"/><stop offset="1" stop-color="#9ac8de"/>
@@ -25,8 +25,8 @@
         <text x="118" y="104" font-size="17" font-weight="600" letter-spacing="3">WINDOWS  /  x64</text>
       </g>
       <text x="70" y="203" font-size="78" fill="white" letter-spacing="-3" font-weight="700">Codex Cursor</text>
-      <text x="76" y="258" font-size="27" fill="#c6d9ee">Курсоры и рамка выделения</text>
-      <text x="76" y="310" font-size="18" fill="#8bbbea" letter-spacing="1.5">17 ПАР  ·  C++17  ·  WIN32</text>
+      <text x="76" y="258" font-size="27" fill="#c6d9ee">Pointers and selection box</text>
+      <text x="76" y="310" font-size="18" fill="#8bbbea" letter-spacing="1.5">17 PAIRS  ·  C++17  ·  WIN32</text>
     </g>
     <rect x="705" y="65" width="325" height="205" rx="11" fill="black" fill-opacity=".30" stroke="white" stroke-width="2.5"/>
     <path d="M1026.6 283.9C1023.6 274.8 1032.2 266.2 1041.2 269.2L1113.6 293.4C1123.6 296.7 1124.4 310.5 1114.8 314.9L1085.3 328.4 1071.9 357.9C1067.6 367.5 1053.8 366.8 1050.5 356.8Z" fill="#080808" stroke="white" stroke-width="6" stroke-linejoin="round"/>
