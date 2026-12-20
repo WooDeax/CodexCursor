@@ -5,6 +5,52 @@
 #include <cstdio>
 #include <cstdlib>
 #include "Frame.h"
+struct Labels {
+ const wchar_t* pause;
+ const wchar_t* resume;
+ const wchar_t* box;
+ const wchar_t* black;
+ const wchar_t* clear;
+ const wchar_t* fill;
+ const wchar_t* quit;
+ const wchar_t* tip;
+};
+constexpr Labels English{
+ L"Pause",
+ L"Resume",
+ L"Selection box on desktop and in File Explorer",
+ L" — solid black",
+ L" — no fill",
+ L"Fill transparency",
+ L"Exit and restore Windows pointers",
+ L"Codex Cursor • Click for settings"
+};
+constexpr Labels Russian{
+ L"Приостановить",
+ L"Включить",
+ L"Рамка на рабочем столе и в Проводнике",
+ L" — чёрный",
+ L" — без заливки",
+ L"Прозрачность заливки",
+ L"Выход и возврат курсоров Windows",
+ L"Codex Cursor • Нажмите для настройки"
+};
+constexpr auto languageKey=L"Software\\CodexCursor";
+bool readRussian(){
+ DWORD value=0,size=sizeof(value);
+ return RegGetValue(HKEY_CURRENT_USER,languageKey,L"Russian",RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS&&value==1;
+}
+bool russian=readRussian();
+Labels ui=russian?Russian:English;
+void setLanguage(bool ru){
+ DWORD value=ru;
+ if(RegSetKeyValue(HKEY_CURRENT_USER,languageKey,L"Russian",REG_DWORD,&value,sizeof(value))!=ERROR_SUCCESS){
+  MessageBox(nullptr,ru?L"Не удалось сохранить язык.":L"Could not save the language.",L"Codex Cursor",MB_OK|MB_ICONWARNING);
+  return;
+ }
+ russian=ru;
+ ui=ru?Russian:English;
+}
 constexpr DWORD roles[]={32512,32513,32514,32515,32516,32631,32642,32643,32644,32645,32646,32648,32649,32650,32651,32671,32672};
 constexpr int N=_countof(roles);
 HCURSOR icons[N][2]{};
@@ -148,21 +194,31 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
   if((lp==WM_RBUTTONUP||lp==WM_LBUTTONUP)&&!Frame::trayMenu.exchange(true)){
    POINT p;GetCursorPos(&p);
    HMENU menu=CreatePopupMenu();
-   AppendMenu(menu,MF_STRING,1,enabled?L"Приостановить":L"Включить");
-   AppendMenu(menu,MF_STRING|(Frame::enabled?MF_CHECKED:0),3,L"Рамка на рабочем столе и в Проводнике");
+   AppendMenu(menu,MF_STRING,1,enabled?ui.pause:ui.resume);
+   AppendMenu(menu,MF_STRING|(Frame::enabled?MF_CHECKED:0),3,ui.box);
    HMENU levels=CreatePopupMenu();
    for(DWORD t=0;t<=100;t+=5){
     wchar_t text[64];
-    swprintf_s(text,L"%lu%%%s",t,t==0?L" — чёрный":t==100?L" — без заливки":L"");
+    swprintf_s(text,L"%lu%%%s",t,t==0?ui.black:t==100?ui.clear:L"");
     AppendMenu(levels,MF_STRING|(Frame::transparency==t?MF_CHECKED:0),100+t,text);
    }
-   AppendMenu(menu,MF_POPUP,(UINT_PTR)levels,L"Прозрачность заливки");
-   AppendMenu(menu,MF_STRING,2,L"Выход и возврат курсоров Windows");
+   AppendMenu(menu,MF_POPUP,(UINT_PTR)levels,ui.fill);
+   HMENU languages=CreatePopupMenu();
+   AppendMenu(languages,MF_STRING,10,L"English");
+   AppendMenu(languages,MF_STRING,11,L"Русский");
+   CheckMenuRadioItem(languages,10,11,russian?11:10,MF_BYCOMMAND);
+   AppendMenu(menu,MF_POPUP,(UINT_PTR)languages,L"Language / Язык");
+   AppendMenu(menu,MF_STRING,2,ui.quit);
    SetForegroundWindow(w);
    int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);
    PostMessage(w,WM_NULL,0,0);
    Frame::trayMenu=false;
    DestroyMenu(menu);
+   if(cmd==10||cmd==11){
+    setLanguage(cmd==11);
+    wcscpy_s(tray.szTip,ui.tip);
+    Shell_NotifyIcon(NIM_MODIFY,&tray);
+   }
    if(cmd==1)toggle(!enabled);
    if(cmd>=100&&cmd<=200)Frame::setTransparency(cmd-100);
    if(cmd==3){Frame::reset();Frame::enabled=!Frame::enabled;Frame::intercept=enabled&&Frame::enabled;Frame::nextRefresh=0;Frame::maintain();}
@@ -197,7 +253,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
  HWND w=CreateWindow(wc.lpszClassName,L"Codex Cursor",WS_POPUP,0,0,0,0,nullptr,nullptr,inst,nullptr);
  if(!w)return 3;
  tray.hWnd=w;tray.uID=1;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.uCallbackMessage=WM_APP+1;
- tray.hIcon=LoadIcon(inst,MAKEINTRESOURCE(1));wcscpy_s(tray.szTip,L"Codex Cursor • Нажмите для настройки");
+ tray.hIcon=LoadIcon(inst,MAKEINTRESOURCE(1));wcscpy_s(tray.szTip,ui.tip);
  Shell_NotifyIcon(NIM_ADD,&tray);
  Frame::owner=w;
  Frame::cursorSignal=CreateEvent(nullptr,FALSE,FALSE,nullptr);

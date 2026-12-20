@@ -2,7 +2,7 @@
 
 [Download for Windows x64](https://github.com/WooDeax/CodexCursor/releases/latest/download/CodexCursor.exe) · [Russian](README.ru.md)
 
-Codex Cursor gives Windows 17 black pointers with white outlines. Hold the left or right mouse button and the pointer shrinks. Release it and it returns to full size.
+Codex Cursor replaces 17 Windows pointers with black designs with white outlines. Hold the left or right mouse button and the pointer shrinks. Release it and it returns to full size.
 
 On the desktop and in File Explorer, you can also use a rounded selection box with a white border and adjustable black fill.
 
@@ -15,14 +15,15 @@ On the desktop and in File Explorer, you can also use a rounded selection box wi
 
 ## Tray controls
 
-The menu in v1.1.1 is in Russian. Here are the controls in order, from top to bottom.
+The app starts in English. Open **Language** in the tray menu to switch to Russian. Your choice is saved for the next launch.
 
 | Control | What it does |
 | --- | --- |
 | 1. Pause / Resume | Turn all effects off or back on. |
 | 2. Selection box | Turn off the custom selection box to keep just the pointers. |
 | 3. Fill transparency | Choose 0% for solid black or 100% for the outline alone. |
-| 4. Exit | Quit and restore your Windows pointers. |
+| 4. Language | Switch between English and Russian. |
+| 5. Exit | Quit and restore your Windows pointers. |
 
 Apps that draw their own pointers may look unchanged.
 
