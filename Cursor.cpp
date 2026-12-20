@@ -207,7 +207,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
    AppendMenu(languages,MF_STRING,10,L"English");
    AppendMenu(languages,MF_STRING,11,L"Русский");
    CheckMenuRadioItem(languages,10,11,russian?11:10,MF_BYCOMMAND);
-   AppendMenu(menu,MF_POPUP,(UINT_PTR)languages,L"Language / Язык");
+   AppendMenu(menu,MF_POPUP,(UINT_PTR)languages,L"Language");
    AppendMenu(menu,MF_STRING,2,ui.quit);
    SetForegroundWindow(w);
    int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);
